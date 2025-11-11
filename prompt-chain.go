@@ -1,4 +1,3 @@
-// prompt-chain.go
 package main
 
 import (
@@ -13,26 +12,11 @@ import (
 	"time"
 )
 
-/*
-Prompt-chain (5 stages) using Gemini to analyze the customer's message:
-
-1) Interpret Intent
-2) Map to Possible Categories (with confidences)
-3) Choose Best Category
-4) Extract Additional Details (structured)
-5) Generate a Short Response
-
-- Exposes: runPromptChain(query string) []string
-- CLI: go run prompt-chain.go -key "<GEMINI_API_KEY>" -q "your customer message"
-- No documents generated here (code-only, as requested)
-*/
-
 var (
-	// Set via flags in main()
 	apiKey string
 	model  string
 
-	// The only allowed categories
+	// allowed categories
 	categories = []string{
 		"Account Opening",
 		"Billing Issue",
@@ -45,15 +29,13 @@ var (
 	}
 )
 
-// ===== Public API =====
-
 // runPromptChain executes the full 5-stage chain and returns
 // five strings: intent, candidate categories, chosen category,
-// extracted details JSON, short reply.
+// extra details, short reply.
 func runPromptChain(query string) []string {
 	sys := baseSystemPrompt()
 
-	// --- Stage 1: Interpret Intent ---
+	// --- Stage 1: Interpret Cuatomer's Intent ---
 	var s1 stage1Intent
 	p1 := promptIntent(query)
 	_ = geminiJSON(sys, p1, &s1)
@@ -100,8 +82,8 @@ func runPromptChain(query string) []string {
 		s4.Original = query
 	}
 
-	names := make([]string, 0, len(s4.RequiredInfo))
-	for _, item := range s4.RequiredInfo {
+	names := make([]string, 0, len(s4.AdditionalInfo))
+	for _, item := range s4.AdditionalInfo {
 		names = append(names, item.Name)
 	}
 
@@ -109,7 +91,7 @@ func runPromptChain(query string) []string {
 
 	detailsJSON := fmt.Sprintf("additional information wanted: %s,", joinedNames)
 
-	// --- Stage 5: Generate a short response (ask for required info explicitly) ---
+	// --- Stage 5: Generate a short response ---
 	var s5 stage5Reply
 	p5 := promptGenerateReply(chosen, s4)
 	_ = geminiJSON(sys, p5, &s5)
@@ -142,25 +124,26 @@ type stage2Candidates struct {
 }
 
 type stage3Choice struct {
-	Category string `json:"category"` // one of allowed categories
+	Category string `json:"category"`
 }
 
 type stage5Reply struct {
 	Reply string `json:"reply"`
 }
 
-// ===== Details schema for stage 4 =====
+// ===== schema for stage 4 =====
 
 type InfoItem struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason,omitempty"`
 }
+
 type InfoNeeds struct {
-	RequiredInfo []InfoItem `json:"additional_info"`
-	Original     string     `json:"original_query"`
+	AdditionalInfo []InfoItem `json:"additional_info"`
+	Original       string     `json:"original_query"`
 }
 
-// ===== Prompts (instructions passed to Gemini) =====
+// ===== System Prompt (instructions passed to Gemini) =====
 
 func baseSystemPrompt() string {
 	return fmt.Sprintf(
@@ -260,7 +243,6 @@ func promptGenerateReply(chosen string, info InfoNeeds) string {
 	return fmt.Sprintf(
 		`TASK: Write a concise, friendly reply (1–3 short sentences) to the customer.
 - Acknowledge the request and the chosen category.
-- Incorporate any KNOWN FACTS succinctly if helpful.
 - Explicitly ask for the Additional items in one sentence that starts with:
   "To proceed, please share: <comma-separated additional_info names>."
 - If there are zero additional_info items, confirm the next step you will take.
