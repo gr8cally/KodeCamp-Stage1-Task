@@ -50,17 +50,18 @@ func runPromptChain(query string) []string {
 	p2 := promptMapCategories(query, intentOut)
 	_ = geminiJSON(sys, p2, &s2)
 
-	// render candidates -> "Category:confidence" slice
-	candPairs := make([]string, 0, len(s2.Candidates))
-	for _, c := range s2.Candidates {
-		if containsCategory(c.Category) {
-			candPairs = append(candPairs, fmt.Sprintf("%s:%.3f", c.Category, c.Confidence))
+	// render candidates -> "Category" slice
+	validCategories := make([]string, 0, len(s2.Categories))
+	for _, c := range s2.Categories {
+		if containsCategory(c) {
+			validCategories = append(validCategories, c)
 		}
 	}
-	if len(candPairs) == 0 {
-		candPairs = []string{"General Information:0.500"}
+
+	if len(validCategories) == 0 {
+		validCategories = []string{"General Information"}
 	}
-	stage2Out := "candidates=" + strings.Join(candPairs, ", ")
+	stage2Out := "candidates= " + strings.Join(validCategories, ", ")
 
 	// --- Stage 3: Choose Best Category ---
 	var s3 stage3Choice
@@ -71,7 +72,7 @@ func runPromptChain(query string) []string {
 	if !containsCategory(chosen) {
 		chosen = "General Information"
 	}
-	stage3Out := "chosen=" + chosen
+	stage3Out := "chosen= " + chosen
 
 	// --- Stage 4: Identify additional info needs (AI-driven) ---
 	var s4 InfoNeeds
@@ -117,10 +118,7 @@ type stage1Intent struct {
 }
 
 type stage2Candidates struct {
-	Candidates []struct {
-		Category   string  `json:"category"`
-		Confidence float64 `json:"confidence"` // 0..1
-	} `json:"candidates"`
+	Categories []string `json:"categories"`
 }
 
 type stage3Choice struct {
@@ -176,16 +174,17 @@ Message:
 
 func promptMapCategories(query, priorIntent string) string {
 	return fmt.Sprintf(
-		`TASK: Suggest possible categories from the ALLOWED set, each with a confidence (0..1). 
+		`TASK: Suggest possible categories from the ALLOWED set. 
 Return JSON:
 {
-  "candidates": [
-    {"category": "<one of allowed>", "confidence": <float 0..1>},
+  "categories": [
+     "<one of allowed>",
+     "<another one of allowed>",
     ...
   ]
 }
 - Include 1–4 candidates total.
-- If unsure, include "General Information" with a reasonable confidence.
+- If unsure, include "General Information".
 
 ALLOWED:
 %[1]s
@@ -199,7 +198,6 @@ MESSAGE: %q`,
 }
 
 func promptChooseCategory(priorIntent string, cands stage2Candidates) string {
-	// Flatten candidates to a compact JSON for context
 	candsJSON := mustJSON(cands)
 	return fmt.Sprintf(
 		`TASK: Choose a SINGLE best category from ALLOWED based on the message and previous candidates. 
