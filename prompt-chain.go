@@ -99,7 +99,15 @@ func runPromptChain(query string) []string {
 	if s4.Original == "" {
 		s4.Original = query
 	}
-	detailsJSON := mustJSON(s4.RequiredInfo) // stage 4 output TODO refine
+
+	names := make([]string, 0, len(s4.RequiredInfo))
+	for _, item := range s4.RequiredInfo {
+		names = append(names, item.Name)
+	}
+
+	joinedNames := strings.Join(names, ", ")
+
+	detailsJSON := fmt.Sprintf("additional information wanted: %s,", joinedNames)
 
 	// --- Stage 5: Generate a short response (ask for required info explicitly) ---
 	var s5 stage5Reply
