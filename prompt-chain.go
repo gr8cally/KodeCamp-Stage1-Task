@@ -91,17 +91,17 @@ func runPromptChain(query string) []string {
 	}
 	stage3Out := "chosen=" + chosen
 
-	// --- Stage 4: Extract Additional Details ---
-	var s4 Details
-	p4 := promptExtractDetails(query, chosen)
+	// --- Stage 4: Identify additional info needs (AI-driven) ---
+	var s4 InfoNeeds
+	p4 := promptIdentifyInfoNeeds(query, chosen)
 	_ = geminiJSON(sys, p4, &s4)
 
 	if s4.Original == "" {
 		s4.Original = query
 	}
-	detailsJSON := mustJSON(s4) // stage 4 output
+	detailsJSON := mustJSON(s4.RequiredInfo) // stage 4 output TODO refine
 
-	// --- Stage 5: Generate a Short Response ---
+	// --- Stage 5: Generate a short response (ask for required info explicitly) ---
 	var s5 stage5Reply
 	p5 := promptGenerateReply(chosen, s4)
 	_ = geminiJSON(sys, p5, &s5)
@@ -143,15 +143,13 @@ type stage5Reply struct {
 
 // ===== Details schema for stage 4 =====
 
-type Details struct {
-	TransactionDate string   `json:"transaction_date,omitempty"`
-	Amount          string   `json:"amount,omitempty"`
-	Currency        string   `json:"currency,omitempty"`
-	CardType        string   `json:"card_type,omitempty"`
-	CardLast4       string   `json:"card_last4,omitempty"`
-	Channel         string   `json:"channel,omitempty"` // mobile_app, web, atm, pos
-	Entities        []string `json:"entities,omitempty"`
-	Original        string   `json:"original_query"`
+type InfoItem struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason,omitempty"`
+}
+type InfoNeeds struct {
+	RequiredInfo []InfoItem `json:"additional_info"`
+	Original     string     `json:"original_query"`
 }
 
 // ===== Prompts (instructions passed to Gemini) =====
@@ -227,40 +225,42 @@ CANDIDATES: %s`,
 	)
 }
 
-func promptExtractDetails(query, chosen string) string {
+func promptIdentifyInfoNeeds(query, chosen string) string {
 	return fmt.Sprintf(
-		`TASK: Extract structured details relevant to the chosen category.
-Return JSON with this exact schema and use empty string ("") or [] when unknown:
+		`TASK: From the customer's message and the chosen category, identify any additional information that would be needed to fully resolve the request.
 
+Return STRICT JSON:
 {
-  "transaction_date": "YYYY-MM-DD or original text like '1 Jan 2025' or ''",
-  "amount": "e.g., $25.00 or 25.00 or ''",
-  "currency": "USD|GBP|EUR|... or ''",
-  "card_type": "debit|credit|''",
-  "card_last4": "1234 or ''",
-  "channel": "mobile_app|web|atm|pos|''",
-  "entities": ["optional merchant or institution names"],
-  "original_query": "<repeat the user's message>"
+  "additional_info": [
+    {"name": "<field name>", "reason": "<why it's needed>"}
+  ],
+  "original_query": %q
 }
+
+Guidance:
+- Use concise, domain-appropriate names (e.g., "transaction_date", "amount", "currency", "card_type", "card_last4", "statement_period", "channel", "account_type", "loan_amount_range").
+- Only include items a banker would reasonably request to proceed.
+- If no facts can be inferred, return "known_facts": {}.
+- provide a maximum of 5 additional info
 
 CHOSEN CATEGORY: %q
-MESSAGE: %q`,
-		chosen, query,
-	)
+MESSAGE: %q`, query, chosen, query)
 }
 
-func promptGenerateReply(chosen string, d Details) string {
-	dj := mustJSON(d)
+func promptGenerateReply(chosen string, info InfoNeeds) string {
+	ij := mustJSON(info)
 	return fmt.Sprintf(
-		`TASK: Write a concise, friendly reply (1–3 short sentences) for the customer.
-- Be specific using any extracted details.
-- Ask for missing info only if necessary.
-- Keep it compliant and safe; do not promise actions beyond ability.
+		`TASK: Write a concise, friendly reply (1–3 short sentences) to the customer.
+- Acknowledge the request and the chosen category.
+- Incorporate any KNOWN FACTS succinctly if helpful.
+- Explicitly ask for the Additional items in one sentence that starts with:
+  "To proceed, please share: <comma-separated additional_info names>."
+- If there are zero additional_info items, confirm the next step you will take.
 
-Return JSON: {"reply":"<message>"}.
+Return STRICT JSON: {"reply":"<message>"}.
 
 CHOSEN CATEGORY: %q
-DETAILS: %s`, chosen, dj)
+INFO_NEEDS: %s`, chosen, ij)
 }
 
 // ===== Gemini REST (JSON-only helper) =====
@@ -411,6 +411,8 @@ optional:
 	}
 	apiKey = strings.TrimSpace(*k)
 	model = strings.TrimSpace(*m)
+
+	fmt.Printf("starting prompt chaining for query: %s \n", *q)
 
 	steps := runPromptChain(*q)
 	for i, s := range steps {
