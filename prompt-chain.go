@@ -47,7 +47,7 @@ func runPromptChain(query string) []string {
 
 	// --- Stage 2: Map to Possible Categories ---
 	var s2 stage2Candidates
-	p2 := promptMapCategories(query, intentOut)
+	p2 := promptMapCategories(s1.Intent, intentOut)
 	_ = geminiJSON(sys, p2, &s2)
 
 	// render candidates -> "Category" slice
@@ -76,11 +76,11 @@ func runPromptChain(query string) []string {
 
 	// --- Stage 4: Identify additional info needs (AI-driven) ---
 	var s4 InfoNeeds
-	p4 := promptIdentifyInfoNeeds(query, chosen)
+	p4 := promptIdentifyInfoNeeds(s1.Intent, chosen)
 	_ = geminiJSON(sys, p4, &s4)
 
 	if s4.Original == "" {
-		s4.Original = query
+		s4.Original = s1.Intent
 	}
 
 	names := make([]string, 0, len(s4.AdditionalInfo))
